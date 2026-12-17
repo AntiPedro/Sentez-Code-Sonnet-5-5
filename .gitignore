@@ -1,3 +1,7 @@
-/target
+node_modules
+dist
+target
+src-tauri/gen
 *.log
 .env
+.DS_Store
