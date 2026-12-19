@@ -3,7 +3,7 @@ import { Bug, FileSearch, FlaskConical, KeyRound } from "lucide-react";
 import { api, isTauri, onAgentEvent, pickFolder } from "./lib/bridge";
 import { emptyChat, reducer, type State } from "./lib/store";
 import type { Cfg, ModelInfo, PermMode, SessionInfo } from "./lib/types";
-import { greeting, loadJSON, saveJSON } from "./lib/utils";
+import { loadJSON, saveJSON } from "./lib/utils";
 import { Composer } from "./components/Composer";
 import { FilesPanel } from "./components/FilesPanel";
 import { Messages } from "./components/Messages";
@@ -27,10 +27,10 @@ export default function App() {
   const [active, setActive] = useState<SessionInfo | null>(null);
   const [draftCwd, setDraftCwd] = useState("");
   const [chats, dispatch] = useReducer(reducer, {} as State);
-  const [sidebarOpen, setSidebarOpen] = useState(() => loadJSON("sentez-sidebar", true));
+  const [sidebarOpen, setSidebarOpen] = useState(() => loadJSON("sentez-sidebar", window.innerWidth > 820));
   const [filesOpen, setFilesOpen] = useState(() => loadJSON("sentez-files", false));
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [theme, setTheme] = useState<Theme>(() => loadJSON<Theme>("sentez-theme", "dark"));
+  const [theme, setTheme] = useState<Theme>(() => loadJSON<Theme>("sentez-theme", "light"));
   const [projectFilter, setProjectFilter] = useState<string | null>(null);
   const [searchKey, setSearchKey] = useState(0);
   const [focusKey, setFocusKey] = useState(0);
@@ -38,6 +38,8 @@ export default function App() {
   const [filesRefresh, setFilesRefresh] = useState(0);
   const [branch, setBranch] = useState<string | undefined>();
 
+  const saves = useRef(Promise.resolve());
+  const revision = useRef(0);
   const activeRef = useRef(active);
   activeRef.current = active;
 
@@ -59,13 +61,16 @@ export default function App() {
   useEffect(() => saveJSON("sentez-files", filesOpen), [filesOpen]);
 
   const refreshSessions = useCallback(() => {
-    api.listSessions().then((list) => {
-      setSessions(list);
-      setActive((a) => {
-        const f = a && list.find((s) => s.id === a.id);
-        return a && f && f.title !== a.title ? { ...a, title: f.title } : a;
-      });
-    }).catch(() => {});
+    api
+      .listSessions()
+      .then((list) => {
+        setSessions(list);
+        setActive((a) => {
+          const f = a && list.find((s) => s.id === a.id);
+          return a && f && f.title !== a.title ? { ...a, title: f.title } : a;
+        });
+      })
+      .catch(() => {});
   }, []);
 
   /* ───────── açılış ───────── */
@@ -98,12 +103,23 @@ export default function App() {
 
   const chat = (active && chats[active.id]) || emptyChat();
   const curCwd = active?.cwd ?? draftCwd;
-  const runningIds = useMemo(() => new Set(Object.entries(chats).filter(([, c]) => c.running).map(([id]) => id)), [chats]);
+  const runningIds = useMemo(
+    () =>
+      new Set(
+        Object.entries(chats)
+          .filter(([, c]) => c.running)
+          .map(([id]) => id),
+      ),
+    [chats],
+  );
   const showWelcome = !active || chat.blocks.length === 0;
 
   useEffect(() => {
     if (!curCwd) return;
-    api.gitStatus(curCwd).then((g) => setBranch(g?.branch)).catch(() => setBranch(undefined));
+    api
+      .gitStatus(curCwd)
+      .then((g) => setBranch(g?.branch))
+      .catch(() => setBranch(undefined));
   }, [curCwd, filesRefresh]);
 
   const projects = useMemo(() => {
@@ -157,6 +173,7 @@ export default function App() {
     dispatch({ type: "user", sid: s.id, text });
     rememberProject(s.cwd);
     try {
+      await saves.current;
       await api.send(s.id, text);
       refreshSessions();
     } catch (e) {
@@ -181,14 +198,31 @@ export default function App() {
 
   const pick = async () => {
     const p = await pickFolder();
-    if (p) chooseProject(p);
+    if (p) {
+      await chooseProject(p);
+      if (!isTauri) {
+        setFilesOpen(true);
+        if (innerWidth <= 820) setSidebarOpen(false);
+      }
+    }
   };
 
   const patchCfg = (patch: Partial<Cfg>) => {
     if (!cfg) return;
     const next = { ...cfg, ...patch };
+    const id = ++revision.current;
     setCfg(next);
-    api.saveConfig(next).then(setCfg).catch(() => {});
+    saves.current = saves.current.then(async () => {
+      try {
+        const saved = await api.saveConfig(next);
+        if (revision.current === id) setCfg(saved);
+      } catch {
+        if (revision.current === id) {
+          setCfg(await api.getConfig().catch(() => cfg));
+          alert("Ayarlar kaydedilemedi.");
+        }
+      }
+    });
   };
 
   const stop = () => active && api.stop(active.id);
@@ -255,17 +289,14 @@ export default function App() {
 
   return (
     <div className="flex h-full flex-col bg-side">
-      <TitleBar
-        title={active?.title || (showWelcome ? "" : "Yeni sohbet")}
-        tokens={chat.tokensIn + chat.tokensOut}
-        branch={branch}
-        sidebarOpen={sidebarOpen}
-        filesOpen={filesOpen}
-        onToggleSidebar={() => setSidebarOpen((o) => !o)}
-        onToggleFiles={() => setFilesOpen((o) => !o)}
-      />
       <div className="flex min-h-0 flex-1">
+        {sidebarOpen && (
+          <button className="fixed inset-0 z-40 bg-black/20 min-[821px]:hidden" aria-label="Kapat" onClick={() => setSidebarOpen(false)} />
+        )}
         <Sidebar
+          onCollapse={() => setSidebarOpen(false)}
+          onFolder={pick}
+          onFiles={() => setFilesOpen((o) => !o)}
           open={sidebarOpen}
           sessions={sessions}
           activeId={active?.id ?? null}
@@ -274,8 +305,14 @@ export default function App() {
           searchFocusKey={searchKey}
           userName={cfg.user_name}
           providerLabel={cfg.provider === "nvidia" ? "NVIDIA NIM" : "Sentez API"}
-          onNew={newChat}
-          onSelect={select}
+          onNew={() => {
+            newChat();
+            if (innerWidth <= 820) setSidebarOpen(false);
+          }}
+          onSelect={(id) => {
+            select(id);
+            if (innerWidth <= 820) setSidebarOpen(false);
+          }}
           onDelete={async (id) => {
             await api.deleteSession(id).catch(() => {});
             dispatch({ type: "drop", sid: id });
@@ -289,23 +326,35 @@ export default function App() {
           onSettings={() => setSettingsOpen(true)}
         />
 
-        <div className="flex min-w-0 flex-1 overflow-hidden rounded-tl-2xl border-l border-t border-line bg-bg">
+        <div className="flex min-w-0 flex-1 overflow-hidden bg-bg">
           <main className="flex min-w-0 flex-1 flex-col">
+            <TitleBar
+              cwd={curCwd}
+              projects={projects}
+              onPickFolder={pick}
+              onChooseProject={chooseProject}
+              onTheme={() => slash("/tema")}
+              title={active?.title || (showWelcome ? "" : "Yeni sohbet")}
+              tokens={chat.tokensIn + chat.tokensOut}
+              branch={branch}
+              sidebarOpen={sidebarOpen}
+              filesOpen={filesOpen}
+              onToggleSidebar={() => setSidebarOpen((o) => !o)}
+              onToggleFiles={() => setFilesOpen((o) => !o)}
+            />
+
             {showWelcome ? (
-              <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto pb-10">
+              <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto pb-14">
                 <div className="animate-fade-up w-full">
-                  <div className="mb-8 flex flex-col items-center gap-3 px-6 text-center">
-                    {!isTauri && <span className="rounded-full border border-line px-3 py-1 text-[11.5px] text-muted">Tarayıcı demosu · gerçek uygulama masaüstünde çalışır</span>}
+                  <div className="welcome">
+                    <div className="mountains" aria-hidden />
+                    <h1>Bugün ne inşa edelim?</h1>
                     {isTauri && !cfg.hasKey && (
-                      <button onClick={() => setSettingsOpen(true)} className="flex items-center gap-2 rounded-full border border-line bg-surface px-3.5 py-1.5 text-[12.5px] transition-colors hover:bg-hover">
-                        <KeyRound size={13} /> Başlamak için API anahtarı ekle
+                      <button onClick={() => setSettingsOpen(true)} className="mt-3 inline-flex gap-2 items-center text-muted">
+                        <KeyRound size={14} />
+                        API anahtarı ekle
                       </button>
                     )}
-                    <div className="flex items-center gap-3.5">
-                      <Logo size={38} className="text-fg" />
-                      <h1 className="text-[34px] font-semibold tracking-tight">Bugün ne inşa edelim?</h1>
-                    </div>
-                    <p className="text-[14px] text-muted">{greeting(cfg.user_name)} — bir klasör seç, görevi yaz; gerisini Sentez halleder.</p>
                   </div>
                   {composer}
                   <div className="mx-auto mt-2 flex max-w-3xl flex-wrap justify-center gap-2 px-5">
@@ -313,9 +362,9 @@ export default function App() {
                       <button
                         key={s.label}
                         onClick={() => send(s.text)}
-                        className="flex items-center gap-2 rounded-full border border-line px-3.5 py-1.5 text-[13px] text-muted transition-colors hover:bg-hover hover:text-fg"
+                        className="flex items-center gap-2 rounded-full border border-line px-3.5 py-2 text-[13px] text-fg/75 transition-colors hover:bg-hover hover:text-fg"
                       >
-                        <s.icon size={14} /> {s.label}
+                        <s.icon size={15} /> {s.label}
                       </button>
                     ))}
                   </div>
@@ -327,23 +376,24 @@ export default function App() {
                 {composer}
               </>
             )}
+            {showWelcome && (
+              <div className="pb-4 text-center text-xs text-muted">
+                {!isTauri && !cfg.hasKey ? (
+                  <button className="hover:underline" onClick={() => setSettingsOpen(true)}>
+                    Demo modu · API anahtarı ekle
+                  </button>
+                ) : (
+                  "Sentez hata yapabilir. Değişiklikleri kontrol et."
+                )}
+              </div>
+            )}
           </main>
           {filesOpen && <FilesPanel cwd={curCwd} refreshKey={filesRefresh} onClose={() => setFilesOpen(false)} />}
         </div>
       </div>
 
       {settingsOpen && (
-        <SettingsModal
-          cfg={cfg}
-          models={models}
-          theme={theme}
-          onTheme={setTheme}
-          onSave={(c) => {
-            setCfg(c);
-            api.saveConfig(c).then(setCfg).catch(() => {});
-          }}
-          onClose={() => setSettingsOpen(false)}
-        />
+        <SettingsModal cfg={cfg} models={models} theme={theme} onTheme={setTheme} onSave={patchCfg} onClose={() => setSettingsOpen(false)} />
       )}
     </div>
   );

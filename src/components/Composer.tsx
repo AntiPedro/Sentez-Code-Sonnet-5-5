@@ -1,23 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  ArrowUp,
-  Check,
-  ChevronDown,
-  FolderOpen,
-  Folder,
-  Plus,
-  Settings as SettingsIcon,
-  ShieldCheck,
-  Square,
-  Sparkles,
-  PanelRight,
-  SquarePen,
-} from "lucide-react";
+import { ArrowUp, Check, ChevronDown, FolderOpen, Plus, Settings as SettingsIcon, ShieldCheck, Square, PanelRight, SquarePen } from "lucide-react";
 import type { Cfg, Effort, ModelInfo, PermMode, PermReq } from "../lib/types";
-import { baseName } from "../lib/utils";
+import { ModelPicker } from "./ModelPicker";
 import { cn } from "../utils/cn";
 import { DiffText } from "./Messages";
-import { Menu, menuItem, Segmented } from "./ui";
+import { Menu, menuItem } from "./ui";
 
 export const MODE_LABEL: Record<PermMode, string> = { ask: "Sor", "auto-edit": "Otomatik düzenle", plan: "Plan", yolo: "Serbest" };
 const MODE_DESC: Record<PermMode, string> = {
@@ -62,7 +49,10 @@ function PermissionCard({ perm, onReply }: { perm: PermReq; onReply: (d: "yes" |
         </div>
       )}
       <div className="flex flex-wrap items-center gap-2 p-3">
-        <button onClick={() => onReply("yes")} className="rounded-xl bg-ink px-4 py-2 text-[13px] font-medium text-ink-fg transition-opacity hover:opacity-85">
+        <button
+          onClick={() => onReply("yes")}
+          className="rounded-xl bg-ink px-4 py-2 text-[13px] font-medium text-ink-fg transition-opacity hover:opacity-85"
+        >
           Evet <span className="ml-1 opacity-50">1</span>
         </button>
         <button onClick={() => onReply("always")} className="rounded-xl bg-surface px-4 py-2 text-[13px] transition-colors hover:bg-hover">
@@ -117,7 +107,6 @@ export function Composer(p: Props) {
   const [slashIdx, setSlashIdx] = useState(0);
   useEffect(() => setSlashIdx(0), [text]);
 
-  const model = p.models.find((m) => m.id === p.cfg.model);
   const canSend = text.trim().length > 0 && !p.running && !p.disabled;
 
   const submit = () => {
@@ -134,12 +123,6 @@ export function Composer(p: Props) {
     p.onSend(t);
     setText("");
   };
-
-  const grouped = useMemo(() => {
-    const g: Record<string, ModelInfo[]> = {};
-    p.models.forEach((m) => (g[m.series] ??= []).push(m));
-    return Object.entries(g);
-  }, [p.models]);
 
   const chip = "flex items-center gap-1.5 rounded-lg px-2 py-1 text-[13px] text-muted transition-colors hover:bg-hover hover:text-fg";
   const modes: PermMode[] = ["ask", "auto-edit", "plan", "yolo"];
@@ -168,14 +151,14 @@ export function Composer(p: Props) {
           </div>
         )}
 
-        <div className="rounded-[22px] border border-line bg-surface/70 transition-colors focus-within:border-muted/50">
+        <div className="task-box">
           <textarea
             ref={ta}
             value={text}
             rows={1}
             onChange={(e) => setText(e.target.value)}
-            placeholder={p.running ? "Ajan çalışıyor… (durdurmak için ■)" : "Sentez'e bir görev ver — komutlar için / yaz"}
-            className="selectable block max-h-[260px] w-full resize-none bg-transparent px-5 pb-1 pt-4 text-[15px] leading-relaxed outline-none placeholder:text-muted"
+            placeholder={p.running ? "Ajan çalışıyor… (durdurmak için ■)" : "Bir görev yaz veya komutlar için / tuşuna bas…"}
+            className="selectable block min-h-[86px] max-h-[260px] w-full resize-none bg-transparent px-5 pb-1 pt-5 text-[15px] leading-relaxed outline-none placeholder:text-muted"
             onKeyDown={(e) => {
               if (slash.length > 0) {
                 if (e.key === "ArrowDown") (e.preventDefault(), setSlashIdx((i) => (i + 1) % slash.length));
@@ -198,7 +181,7 @@ export function Composer(p: Props) {
               }
             }}
           />
-          <div className="flex items-center justify-between px-3 pb-3 pt-1">
+          <div className="flex items-center gap-2 px-3.5 pb-3.5 pt-2">
             <Menu
               up
               width="w-60"
@@ -206,7 +189,10 @@ export function Composer(p: Props) {
                 <button
                   onClick={toggle}
                   aria-label="Daha fazla"
-                  className={cn("grid h-8 w-8 place-items-center rounded-full text-muted transition-colors hover:bg-hover hover:text-fg", open && "bg-hover text-fg")}
+                  className={cn(
+                    "grid h-9 w-9 place-items-center rounded-full border border-line text-fg transition-colors hover:bg-hover hover:text-fg",
+                    open && "bg-hover text-fg",
+                  )}
                 >
                   <Plus size={19} />
                 </button>
@@ -230,6 +216,40 @@ export function Composer(p: Props) {
               )}
             </Menu>
 
+            {/* İzin modu */}
+            <Menu
+              up
+              className="max-sm:-left-10"
+              width="w-72"
+              trigger={(open, toggle) => (
+                <button onClick={toggle} className={cn(chip, open && "bg-hover text-fg", p.cfg.perm_mode === "yolo" && "text-red-500")}>
+                  <ShieldCheck size={16} />
+                  <span className="max-sm:hidden">{p.cfg.perm_mode === "ask" ? "İzin iste" : MODE_LABEL[p.cfg.perm_mode]}</span>
+                  <ChevronDown size={13} />
+                </button>
+              )}
+            >
+              {(close) =>
+                modes.map((m) => (
+                  <button key={m} className={menuItem} onClick={() => (close(), p.onCfg({ perm_mode: m }))}>
+                    <span className="min-w-0 flex-1">
+                      <span className="block">{MODE_LABEL[m]}</span>
+                      <span className="block text-[11.5px] text-muted">{MODE_DESC[m]}</span>
+                    </span>
+                    {m === p.cfg.perm_mode && <Check size={14} />}
+                  </button>
+                ))
+              }
+            </Menu>
+            <div className="ml-auto">
+              <ModelPicker
+                models={p.models}
+                selected={p.cfg.model}
+                onSelect={(model) => p.onCfg({ model })}
+                effort={p.cfg.effort}
+                onEffort={(effort) => p.onCfg({ effort })}
+              />
+            </div>
             {p.running ? (
               <button
                 onClick={p.onStop}
@@ -244,118 +264,12 @@ export function Composer(p: Props) {
                 onClick={submit}
                 disabled={!canSend}
                 aria-label="Gönder"
-                className="grid h-9 w-9 place-items-center rounded-full bg-ink text-ink-fg transition-all hover:opacity-85 disabled:bg-hover disabled:text-muted disabled:opacity-100"
+                className="grid h-9 w-9 place-items-center rounded-full bg-ink text-ink-fg transition-all hover:opacity-85 disabled:opacity-95"
               >
                 <ArrowUp size={18} />
               </button>
             )}
           </div>
-        </div>
-      </div>
-
-      <div className="mt-2 flex items-center justify-between px-1">
-        {/* Proje seçici */}
-        <Menu
-          up
-          width="w-80"
-          trigger={(open, toggle) => (
-            <button onClick={toggle} className={cn(chip, open && "bg-hover text-fg")} title={p.cwd}>
-              <Folder size={14} />
-              <span className="max-w-[220px] truncate">{p.cwd ? baseName(p.cwd) : "Proje seç"}</span>
-              <ChevronDown size={13} />
-            </button>
-          )}
-        >
-          {(close) => (
-            <>
-              {p.projects.length > 0 && <div className="px-2.5 pb-1 pt-1.5 text-[11px] uppercase tracking-wide text-muted">Son projeler</div>}
-              {p.projects.map((pr) => (
-                <button key={pr} className={menuItem} onClick={() => (close(), p.onChooseProject(pr))}>
-                  <Folder size={15} className="shrink-0 text-muted" />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate">{baseName(pr)}</span>
-                    <span className="block truncate text-[11.5px] text-muted">{pr}</span>
-                  </span>
-                  {pr === p.cwd && <Check size={14} />}
-                </button>
-              ))}
-              {p.projects.length > 0 && <div className="my-1 border-t border-line" />}
-              <button className={menuItem} onClick={() => (close(), p.onPickFolder())}>
-                <FolderOpen size={15} className="text-muted" /> Klasör seç…
-              </button>
-            </>
-          )}
-        </Menu>
-
-        <div className="flex items-center gap-1">
-          {/* Model + çaba */}
-          <Menu
-            up
-            align="right"
-            width="w-80"
-            trigger={(open, toggle) => (
-              <button onClick={toggle} className={cn(chip, open && "bg-hover text-fg")}>
-                <span className="text-fg">{model?.name ?? p.cfg.model}</span>
-                {model?.thinks && <span>{EFFORT_LABEL[p.cfg.effort]}</span>}
-              </button>
-            )}
-          >
-            {() => (
-              <>
-                {grouped.map(([series, list]) => (
-                  <div key={series}>
-                    <div className="px-2.5 pb-1 pt-2 text-[11px] uppercase tracking-wide text-muted">{series}</div>
-                    {list.map((m) => (
-                      <button key={m.id} className={menuItem} onClick={() => p.onCfg({ model: m.id })}>
-                        <Sparkles size={14} className={cn("shrink-0", m.thinks ? "text-fg" : "text-muted")} />
-                        <span className="min-w-0 flex-1">
-                          <span className="block">{m.name}</span>
-                          <span className="block truncate text-[11.5px] text-muted">{m.desc}</span>
-                        </span>
-                        {m.id === p.cfg.model && <Check size={14} />}
-                      </button>
-                    ))}
-                  </div>
-                ))}
-                <div className="mt-1.5 border-t border-line px-1 pt-2.5">
-                  <div className="px-1.5 pb-1.5 text-[11px] uppercase tracking-wide text-muted">Çaba {model && !model.thinks && "(yalnızca muhakeme modelleri)"}</div>
-                  <Segmented<Effort>
-                    value={p.cfg.effort}
-                    onChange={(v) => p.onCfg({ effort: v })}
-                    options={[
-                      { id: "low", label: "Düşük" },
-                      { id: "medium", label: "Orta" },
-                      { id: "high", label: "Yüksek" },
-                    ]}
-                  />
-                </div>
-              </>
-            )}
-          </Menu>
-
-          {/* İzin modu */}
-          <Menu
-            up
-            align="right"
-            width="w-72"
-            trigger={(open, toggle) => (
-              <button onClick={toggle} className={cn(chip, open && "bg-hover text-fg", p.cfg.perm_mode === "yolo" && "text-red-500")}>
-                {MODE_LABEL[p.cfg.perm_mode]}
-              </button>
-            )}
-          >
-            {(close) =>
-              modes.map((m) => (
-                <button key={m} className={menuItem} onClick={() => (close(), p.onCfg({ perm_mode: m }))}>
-                  <span className="min-w-0 flex-1">
-                    <span className="block">{MODE_LABEL[m]}</span>
-                    <span className="block text-[11.5px] text-muted">{MODE_DESC[m]}</span>
-                  </span>
-                  {m === p.cfg.perm_mode && <Check size={14} />}
-                </button>
-              ))
-            }
-          </Menu>
         </div>
       </div>
     </div>

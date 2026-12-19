@@ -109,7 +109,7 @@ export function FilesPanel({ cwd, refreshKey, onClose }: { cwd: string; refreshK
   };
 
   return (
-    <aside className="flex h-full w-[360px] shrink-0 flex-col border-l border-line bg-side">
+    <aside className="files-drawer flex h-full w-[360px] shrink-0 flex-col border-l border-line bg-side">
       <div className="flex h-11 shrink-0 items-center gap-1 border-b border-line px-2">
         {view ? (
           <>

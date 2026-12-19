@@ -17,6 +17,12 @@
 | **Hızlı ve küçük** | Çekirdek saf Rust (`tokio` + `reqwest`/rustls), arayüz Tauri (sistem WebView'ı) — Electron yok. |
 | **Gizlilik** | API anahtarı yalnızca yerel ayar dosyanda durur; istekler doğrudan sağlayıcıya gider, aracı sunucu yoktur. |
 
+## WebView arayüzü
+
+Model düğmesindeki Model ve Çaba menüleri, kadran, açılır panel ve ilgili stiller [Sentez-site](https://github.com/AntiPedro/Sentez-site/tree/a7f5abcd7b99a8463789fb5b561da10196f6d1bb) arayüzünden uyarlanmıştır. Kadranı sürükle veya ok tuşlarını kullan. Sentez API, muhakeme modellerinde çaba ayarını alır; NVIDIA NIM kendi varsayılanını kullanır. Tauri yerel HTML paketini çalıştırır; uzak bir sayfaya Rust komut yetkisi verilmez.
+
+Tarayıcıda örnek sohbetler ve geçmiş yereldir. Yerel klasörler yalnızca önizlenir. Tarayıcıdan canlı sohbet için aynı kökende `/api/chat` sunucusu gerekir; tek başına Vite önizlemesinde anahtarsız demo kullan. Masaüstü uygulaması bu sunucuya ihtiyaç duymaz.
+
 ## Kullanım
 
 1. Uygulamayı aç → ⚙ **Ayarlar** → [build.nvidia.com](https://build.nvidia.com) anahtarını yapıştır (ya da `NVIDIA_API_KEY` ortam değişkeni).

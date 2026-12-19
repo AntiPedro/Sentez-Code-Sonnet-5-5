@@ -1,3 +1,4 @@
+import { loadJSON, saveJSON } from "./utils";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { AgentEvent, Cfg, DirEntry, GitInfo, ModelInfo, SessionInfo, Block } from "./types";
@@ -48,79 +49,144 @@ const MODELS: ModelInfo[] = [
   { id: "sentez-wave-2", name: "Wave 2", series: "Wave", desc: "muhakeme + araç, 1M bağlam", thinks: true, nim: "" },
 ];
 
-const DEMO_CWD = "~/sentez-demo";
+const DEMO_CWD = "~/sentez-code";
 const demoCfgKey = "sentez-code-demo-cfg";
 let demoCfg: Cfg = {
-  provider: "nvidia", nim_key: "", sentez_key: "", model: "sentez-wave-2", effort: "medium", perm_mode: "ask",
-  max_steps: 60, user_name: "", hasKey: false, version: "0.2.0",
-  ...JSON.parse(localStorage.getItem(demoCfgKey) ?? "{}"),
+  provider: "nvidia",
+  nim_key: "",
+  sentez_key: "",
+  model: "sentez-wave-2",
+  effort: "medium",
+  perm_mode: "ask",
+  max_steps: 60,
+  user_name: "",
+  hasKey: false,
+  version: "0.2.0",
+  ...loadJSON<Partial<Cfg>>(demoCfgKey, {}),
 };
-const demoSessions = new Map<string, { info: SessionInfo; blocks: Block[] }>();
-const pending = new Map<string, (d: string) => void>();
-const cancelled = new Set<string>();
-
-async function stream(sid: string, text: string, delay = 12) {
-  for (let i = 0; i < text.length; i += 3) {
-    if (cancelled.has(sid)) return;
-    emit({ sid, type: "text", delta: text.slice(i, i + 3) });
-    await sleep(delay);
-  }
-}
-
-async function tool(sid: string, id: string, name: string, title: string, output: string, extra: Record<string, unknown> = {}, wait = 500) {
-  emit({ sid, type: "tool_start", id, name, title, args: {} });
-  await sleep(wait);
-  if (cancelled.has(sid)) return;
-  emit({ sid, type: "tool_result", id, output, isError: false, kind: "plain", todos: [], ...extra });
-}
-
-async function demoRun(sid: string, prompt: string) {
-  cancelled.delete(sid);
-  const s = demoSessions.get(sid)!;
-  try {
-    for (const ch of "Önce proje yapısına bakıp isteği anlamam gerekiyor. Ardından ilgili dosyaları okuyup en küçük değişiklikle çözerim.") {
-      if (cancelled.has(sid)) return;
-      emit({ sid, type: "reasoning", delta: ch });
-      await sleep(6);
-    }
-    await stream(sid, `**Demo modu:** bu tarayıcı önizlemesi gerçek bir model çağırmaz; gerçek ajan Rust ile yazılmış masaüstü uygulamasında çalışır. İsteğin: “${prompt.slice(0, 80)}”.\n\nProjeyi inceliyorum.\n\n`);
-    await tool(sid, "c1", "todo_write", "Görevler", "[~] Projeyi incele\n[ ] Hatayı düzelt\n[ ] Derle ve doğrula", {
-      kind: "todos",
-      todos: [
-        { content: "Projeyi incele", status: "in_progress" },
-        { content: "Hatayı düzelt", status: "pending" },
-        { content: "Derle ve doğrula", status: "pending" },
+type Saved = { info: SessionInfo; blocks: Block[] };
+const historyKey = "sentez-web-history-v2";
+const demoSessions = new Map<string, Saved>(loadJSON<[string, Saved][] | null>(historyKey, null) ?? []);
+const persist = () => saveJSON(historyKey, [...demoSessions]);
+if (!isTauri && localStorage.getItem(historyKey) === null) {
+  const examples = [
+    [
+      "Model seçici tasarımı",
+      "Model ve çaba ayarlarını nasıl değiştiririm?",
+      "Görev kutusundaki model adına tıkla. Model satırından Snap, Flow veya Wave seçebilirsin. Çaba kadranını sürükle ya da ok tuşlarını kullan.",
+    ],
+    ["API entegrasyonu", "API anahtarımı nasıl eklerim?", "Sol alt köşedeki Ayarlar simgesini aç. Sağlayıcını seç, anahtarı gir ve kaydet."],
+    ["Koyu tema desteği", "Koyu temayı nasıl açarım?", "Üst çubuktaki ay simgesine tıkla veya `/tema` yaz."],
+    [
+      "Proje yapısını incele",
+      "Projedeki dosyaları nerede görebilirim?",
+      "Dosyalar panelini aç ve bir klasörü genişlet. Tarayıcıda kendi klasörünü seçtiğinde dosyalar sadece yerel olarak önizlenir.",
+    ],
+    [
+      "Test senaryoları",
+      "Model seçici için hangi testleri yazmalıyım?",
+      "Model değiştirme, kayıtlı seçimi geri yükleme, Escape ile kapatma ve klavyeyle çaba ayarlamayı ayrı ayrı test et.",
+    ],
+  ];
+  examples.forEach(([title, q, answer], i) => {
+    const id = "sample-" + i;
+    demoSessions.set(id, {
+      info: {
+        id,
+        title,
+        cwd: i % 2 ? "~/sentez-site" : DEMO_CWD,
+        model: demoCfg.model,
+        updated: Math.floor(Date.now() / 1000) - 3600 * i,
+        running: false,
+        tokensIn: 0,
+        tokensOut: 0,
+      },
+      blocks: [
+        { k: "user", text: q },
+        { k: "text", text: answer },
       ],
-    }, 300);
-    await tool(sid, "c2", "list_dir", "Listele(.)", "src/\nCargo.toml\nREADME.md");
-    await tool(sid, "c3", "read_file", "Oku(src/main.rs)", "212 satır okundu");
-    if (cancelled.has(sid)) return;
-    emit({ sid, type: "tool_start", id: "c4", name: "edit_file", title: "Düzenle(src/main.rs)", args: {} });
-    if (demoCfg.perm_mode === "ask") {
-      emit({ sid, type: "permission", id: "c4", name: "edit_file", title: "Düzenle(src/main.rs)", key: "edit", detail: "- let n = v.len() - 1;\n+ let n = v.len().saturating_sub(1);" });
-      const d = await new Promise<string>((res) => pending.set(`${sid}:c4`, res));
-      if (d === "no" || cancelled.has(sid)) {
-        emit({ sid, type: "tool_result", id: "c4", output: "Kullanıcı bu işlemi reddetti.", isError: true, kind: "plain", todos: [] });
-        emit({ sid, type: "idle", sessions: [] });
-        return;
+    });
+  });
+  persist();
+}
+const localFiles = new Map<string, File>();
+const runs = new Map<string, AbortController>();
+const webKey = () => (demoCfg.provider === "nvidia" ? demoCfg.nim_key : demoCfg.sentez_key);
+const current = () => ({ ...demoCfg, hasKey: !!webKey().trim() });
+async function runWeb(sid: string, prompt: string) {
+  const s = demoSessions.get(sid)!;
+  const ctl = new AbortController();
+  runs.set(sid, ctl);
+  let answer = "";
+  const append = (delta: string) => {
+    if (ctl.signal.aborted) return;
+    answer += delta;
+    emit({ sid, type: "text", delta });
+  };
+  try {
+    if (!webKey().trim()) {
+      const text = prompt.includes("Testleri")
+        ? "Test çalıştırmak için masaüstünde proje klasörünü seç ve test komutunu onayla. Tarayıcı önizlemesi komut çalıştırmaz."
+        : prompt.includes("projenin")
+          ? "Sentez Code, React arayüzünü Tauri WebView içinde çalıştırır. Rust çekirdeği dosya işlemleri ve araç izinlerinden sorumludur."
+          : prompt.includes("hataları")
+            ? "Tarayıcıda proje taraması yapamam. İncelememi istediğin kodu sohbete yapıştırıp API bağlantısını etkinleştirebilirsin."
+            : "Mesajını kaydettim. Gerçek model yanıtları için Ayarlar bölümünden API anahtarı ekle. Yerel dosya düzenleme ve komut çalıştırma masaüstü sürümünde kullanılabilir.";
+      for (const word of ("**Demo modu**\n\n" + text).split(" ")) {
+        if (ctl.signal.aborted) break;
+        append(word + " ");
+        await sleep(42);
       }
+    } else {
+      const messages = s.blocks
+        .flatMap((b) => (b.k === "text" || b.k === "user" ? [{ role: b.k === "user" ? "user" : "assistant", content: b.text }] : []))
+        .slice(-21);
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + webKey().trim() },
+        body: JSON.stringify({ messages, provider: demoCfg.provider, model: demoCfg.model, effort: demoCfg.effort }),
+        signal: ctl.signal,
+      });
+      if (!res.ok || !res.body) throw Error(`API isteği başarısız (${res.status}). Sağlayıcıyı, anahtarı ve model erişimini kontrol et.`);
+      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+      let buffer = "";
+      while (true) {
+        const { value, done } = await reader.read();
+        buffer += value ?? "";
+        const lines = buffer.split("\n");
+        buffer = done ? "" : lines.pop()!;
+        for (const line of lines) {
+          if (!line.startsWith("data:")) continue;
+          const data = line.slice(5).trim();
+          if (!data || data === "[DONE]") continue;
+          const chunk = JSON.parse(data);
+          const delta = chunk.choices?.[0]?.delta?.content;
+          if (typeof delta === "string") append(delta);
+        }
+        if (done) break;
+      }
+      if (!answer) throw Error("Model boş yanıt döndürdü. Başka bir model dene.");
     }
-    await sleep(300);
-    emit({ sid, type: "tool_result", id: "c4", isError: false, kind: "diff", todos: [], output: "1 satır eklendi, 1 satır silindi\n-   88     let n = v.len() - 1;\n+   88     let n = v.len().saturating_sub(1);" });
-    await tool(sid, "c5", "bash", "Bash(cargo test)", "running 12 tests\n............\ntest result: ok. 12 passed; 0 failed\n[çıkış kodu: 0]", {}, 900);
-    await stream(sid, "Düzelttim: boş vektörde `len() - 1` taşma yapıyordu, artık `saturating_sub` kullanılıyor.\n\n```rust\nlet n = v.len().saturating_sub(1);\n```\n\nTestler geçti.");
-    s.info.updated = Math.floor(Date.now() / 1000);
+  } catch (e) {
+    if (!ctl.signal.aborted) {
+      const message = e instanceof Error ? e.message : String(e);
+      emit({ sid, type: "error", message });
+      s.blocks.push({ k: "error", text: message });
+    }
   } finally {
-    emit({ sid, type: "idle", sessions: [...demoSessions.values()].map((x) => x.info) });
+    if (answer) s.blocks.push({ k: "text", text: answer });
+    s.info.updated = Math.floor(Date.now() / 1000);
+    runs.delete(sid);
+    persist();
+    emit({ sid, type: "idle" });
   }
 }
-
 const demo: Backend = {
-  getConfig: async () => ({ ...demoCfg, hasKey: !!(demoCfg.nim_key || demoCfg.sentez_key) }),
+  getConfig: async () => current(),
   saveConfig: async (cfg) => {
     demoCfg = { ...cfg };
-    localStorage.setItem(demoCfgKey, JSON.stringify(demoCfg));
-    return { ...demoCfg, hasKey: !!(cfg.nim_key || cfg.sentez_key) };
+    saveJSON(demoCfgKey, { ...cfg, nim_key: "", sentez_key: "", hasKey: false });
+    return current();
   },
   setMode: async (mode) => {
     demoCfg.perm_mode = mode as Cfg["perm_mode"];
@@ -128,19 +194,37 @@ const demo: Backend = {
   listModels: async () => MODELS,
   newSession: async (cwd) => {
     const id = `${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
-    const info: SessionInfo = { id, title: "", cwd, model: demoCfg.model, updated: Math.floor(Date.now() / 1000), running: false, tokensIn: 0, tokensOut: 0 };
+    const info: SessionInfo = {
+      id,
+      title: "",
+      cwd,
+      model: demoCfg.model,
+      updated: Math.floor(Date.now() / 1000),
+      running: false,
+      tokensIn: 0,
+      tokensOut: 0,
+    };
     demoSessions.set(id, { info, blocks: [] });
     return info;
   },
-  listSessions: async () => [...demoSessions.values()].filter((s) => s.info.title).map((s) => s.info).sort((a, b) => b.updated - a.updated),
+  listSessions: async () =>
+    [...demoSessions.values()]
+      .filter((s) => s.info.title)
+      .map((s) => s.info)
+      .sort((a, b) => b.updated - a.updated),
   openSession: async (id) => {
     const s = demoSessions.get(id)!;
-    return { info: s.info, blocks: s.blocks, running: false };
+    return { info: s.info, blocks: [...s.blocks], running: runs.has(id) };
   },
-  deleteSession: async (id) => void demoSessions.delete(id),
+  deleteSession: async (id) => {
+    runs.get(id)?.abort();
+    demoSessions.delete(id);
+    persist();
+  },
   renameSession: async (id, title) => {
     const s = demoSessions.get(id);
     if (s) s.info.title = title;
+    persist();
   },
   setCwd: async (id, cwd) => {
     const s = demoSessions.get(id)!;
@@ -150,31 +234,63 @@ const demo: Backend = {
   send: async (id, text) => {
     const s = demoSessions.get(id)!;
     if (!s.info.title) s.info.title = text.slice(0, 60);
-    void demoRun(id, text);
+    s.blocks.push({ k: "user", text });
+    s.info.model = demoCfg.model;
+    persist();
+    void runWeb(id, text);
   },
-  stop: async (id) => {
-    cancelled.add(id);
-    pending.forEach((res, k) => k.startsWith(id) && res("no"));
-    emit({ sid: id, type: "notice", text: "Durduruldu." });
-    emit({ sid: id, type: "idle", sessions: [] });
+  stop: async (sid) => {
+    runs.get(sid)?.abort();
     return true;
   },
-  reply: async (sid, id, decision) => {
-    pending.get(`${sid}:${id}`)?.(decision);
-    pending.delete(`${sid}:${id}`);
-  },
+  reply: async () => {},
   listDir: async (path) => {
-    if (path.endsWith("src")) return [{ name: "main.rs", path: `${path}/main.rs`, isDir: false }, { name: "lib.rs", path: `${path}/lib.rs`, isDir: false }];
+    if (!path.startsWith("~/")) {
+      const entries = new Map<string, DirEntry>();
+      for (const key of localFiles.keys())
+        if (key.startsWith(path + "/")) {
+          const [name, ...rest] = key.slice(path.length + 1).split("/");
+          entries.set(name, { name, path: path + "/" + name, isDir: rest.length > 0 });
+        }
+      return [...entries.values()];
+    }
+    if (path.endsWith("src"))
+      return [
+        { name: "main.rs", path: `${path}/main.rs`, isDir: false },
+        { name: "lib.rs", path: `${path}/lib.rs`, isDir: false },
+      ];
     return [
       { name: "src", path: `${path}/src`, isDir: true },
       { name: "Cargo.toml", path: `${path}/Cargo.toml`, isDir: false },
       { name: "README.md", path: `${path}/README.md`, isDir: false },
     ];
   },
-  readText: async (path) => ({ binary: false, truncated: false, size: 120, content: `// ${path}\nfn main() {\n    let v: Vec<i32> = vec![];\n    let n = v.len().saturating_sub(1);\n    println!("{n}");\n}\n` }),
+  readText: async (path) => {
+    const file = localFiles.get(path);
+    if (file) {
+      const content = await file.slice(0, 120000).text();
+      return { binary: content.includes("\0"), truncated: file.size > 120000, size: file.size, content };
+    }
+    return {
+      binary: false,
+      truncated: false,
+      size: 120,
+      content: `// ${path}\nfn main() {\n    let v: Vec<i32> = vec![];\n    let n = v.len().saturating_sub(1);\n    println!("{n}");\n}\n`,
+    };
+  },
   homeDir: async () => DEMO_CWD,
-  gitStatus: async () => ({ branch: "main", files: [{ status: "M", path: "src/main.rs" }, { status: "??", path: "notlar.md" }] }),
-  gitDiff: async () => "diff --git a/src/main.rs b/src/main.rs\n@@ -86,7 +86,7 @@ fn main() {\n-    let n = v.len() - 1;\n+    let n = v.len().saturating_sub(1);\n     println!(\"{n}\");",
+  gitStatus: async (path) =>
+    !path.startsWith("~/")
+      ? null
+      : {
+          branch: "main",
+          files: [
+            { status: "M", path: "src/main.rs" },
+            { status: "??", path: "notlar.md" },
+          ],
+        },
+  gitDiff: async () =>
+    'diff --git a/src/main.rs b/src/main.rs\n@@ -86,7 +86,7 @@ fn main() {\n-    let n = v.len() - 1;\n+    let n = v.len().saturating_sub(1);\n     println!("{n}");',
 };
 
 export const api: Backend = isTauri ? real : demo;
@@ -187,7 +303,22 @@ export async function onAgentEvent(cb: (e: AgentEvent) => void): Promise<() => v
 
 /** Klasör seçme penceresi (yalnızca masaüstü). */
 export async function pickFolder(): Promise<string | null> {
-  if (!isTauri) return DEMO_CWD;
+  if (!isTauri)
+    return new Promise((resolve) => {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.webkitdirectory = true;
+      input.oncancel = () => resolve(null);
+      input.onchange = () => {
+        const files = Array.from(input.files ?? []);
+        const root = files[0]?.webkitRelativePath.split("/")[0];
+        if (!root) return resolve(null);
+        for (const path of localFiles.keys()) if (path.startsWith(root + "/")) localFiles.delete(path);
+        for (const file of files) localFiles.set(file.webkitRelativePath, file);
+        resolve(root);
+      };
+      input.click();
+    });
   const { open } = await import("@tauri-apps/plugin-dialog");
   const r = await open({ directory: true, multiple: false, title: "Proje klasörünü seç" });
   return typeof r === "string" ? r : null;

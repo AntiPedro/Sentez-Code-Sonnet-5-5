@@ -1,10 +1,27 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, Folder, Loader2, Pencil, Plus, Search, Settings as SettingsIcon, Trash2, X } from "lucide-react";
+import {
+  ChevronDown,
+  Folder,
+  Loader2,
+  Pencil,
+  Plus,
+  SquarePen,
+  PanelLeft,
+  Files,
+  MessageSquare,
+  Search,
+  Settings as SettingsIcon,
+  Trash2,
+  X,
+} from "lucide-react";
 import type { SessionInfo } from "../lib/types";
 import { baseName, groupLabel } from "../lib/utils";
 import { cn } from "../utils/cn";
 
 type Props = {
+  onCollapse: () => void;
+  onFolder: () => void;
+  onFiles: () => void;
   open: boolean;
   sessions: SessionInfo[];
   activeId: string | null;
@@ -70,19 +87,32 @@ function Row({
   }
 
   return (
-    <div className={cn("group relative flex h-8 items-center rounded-lg transition-colors", active ? "bg-hover" : "hover:bg-hover")}>
-      <button onClick={onSelect} onDoubleClick={() => setEditing(true)} className="flex h-full min-w-0 flex-1 items-center gap-2 px-3 text-left text-[13.5px]" title={`${s.title}\n${s.cwd}`}>
+    <div className={cn("group relative flex h-9 items-center rounded-lg transition-colors", active ? "bg-hover" : "hover:bg-hover")}>
+      <button
+        onClick={onSelect}
+        onDoubleClick={() => setEditing(true)}
+        className="flex h-full min-w-0 flex-1 items-center gap-3 px-3 text-left text-[13.5px]"
+        title={`${s.title}\n${s.cwd}`}
+      >
+        {!running && <MessageSquare size={15} className="shrink-0 text-muted" />}
         {running && <Loader2 size={13} className="shrink-0 animate-spin text-muted" />}
         <span className="truncate">{s.title || "Yeni sohbet"}</span>
       </button>
       <div className="absolute right-1 hidden items-center gap-0.5 rounded-md bg-hover pl-2 group-hover:flex">
-        <button onClick={() => setEditing(true)} aria-label="Yeniden adlandır" className="grid h-6 w-6 place-items-center rounded text-muted hover:text-fg">
+        <button
+          onClick={() => setEditing(true)}
+          aria-label="Yeniden adlandır"
+          className="grid h-6 w-6 place-items-center rounded text-muted hover:text-fg"
+        >
           <Pencil size={13} />
         </button>
         <button
           onClick={() => (confirm ? onDelete() : setConfirm(true))}
           aria-label="Sil"
-          className={cn("grid h-6 place-items-center rounded text-muted hover:text-red-500", confirm ? "w-auto px-1.5 text-[11px] text-red-500" : "w-6")}
+          className={cn(
+            "grid h-6 place-items-center rounded text-muted hover:text-red-500",
+            confirm ? "w-auto px-1.5 text-[11px] text-red-500" : "w-6",
+          )}
         >
           {confirm ? "Sil?" : <Trash2 size={13} />}
         </button>
@@ -128,14 +158,26 @@ export function Sidebar(p: Props) {
 
   return (
     <aside
+      inert={!p.open}
       className={cn(
-        "flex h-full shrink-0 flex-col overflow-hidden transition-[width] duration-300 ease-[var(--ease-smooth)]",
-        p.open ? "w-[290px]" : "w-0",
+        "rail bg-side flex h-full shrink-0 flex-col overflow-hidden transition-[width] duration-300 ease-[var(--ease-smooth)]",
+        p.open ? "w-[260px]" : "w-0",
       )}
     >
-      <div className="flex min-h-0 w-[290px] flex-1 flex-col px-2.5 pt-1">
-        <button onClick={p.onNew} className={cn(nav, "bg-hover/70 font-medium")}>
-          <Plus size={18} /> Yeni sohbet
+      <div className="flex min-h-0 w-[260px] flex-1 flex-col px-3">
+        <div data-tauri-drag-region className="flex items-center h-[72px] shrink-0 gap-2 pl-2 pr-1 text-[18px] font-semibold tracking-tight">
+          <svg width="29" height="29" viewBox="0 0 32 32" fill="currentColor" aria-hidden>
+            {Array.from({ length: 12 }, (_, i) => (
+              <path key={i} transform={`rotate(${i * 30} 16 16)`} d="M14.4 1H18L16 15L12.5 14Z" />
+            ))}
+          </svg>
+          Sentez Code
+          <button className="ml-auto p-2 rounded-lg text-muted hover:bg-hover" aria-label="Kenar çubuğunu kapat" onClick={p.onCollapse}>
+            <PanelLeft size={17} />
+          </button>
+        </div>
+        <button onClick={p.onNew} className={cn(nav, "bg-bg border border-line shadow-xs h-10 mb-1 font-medium")}>
+          <SquarePen size={17} /> Yeni sohbet <kbd>Ctrl N</kbd>
         </button>
         {searching ? (
           <div className="relative mt-0.5">
@@ -148,42 +190,75 @@ export function Sidebar(p: Props) {
               onKeyDown={(e) => e.key === "Escape" && (setQ(""), setSearching(false))}
               className="h-9 w-full rounded-lg bg-bg pl-10 pr-8 text-[14px] outline-none ring-1 ring-line focus:ring-fg/30"
             />
-            <button onClick={() => (setQ(""), setSearching(false))} aria-label="Aramayı kapat" className="absolute right-2 top-1/2 -translate-y-1/2 text-muted hover:text-fg">
+            <button
+              onClick={() => (setQ(""), setSearching(false))}
+              aria-label="Aramayı kapat"
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-muted hover:text-fg"
+            >
               <X size={15} />
             </button>
           </div>
         ) : (
-          <button onClick={() => setSearching(true)} className={nav}>
-            <Search size={18} /> Ara <span className="ml-auto text-[11px] text-muted">Ctrl K</span>
+          <button
+            onClick={() => {
+              setSearching(true);
+              setTimeout(() => input.current?.focus(), 30);
+            }}
+            className={nav}
+          >
+            <Search size={17} /> Sohbet ara <kbd>Ctrl K</kbd>
           </button>
         )}
 
-        <div className="mt-4 min-h-0 flex-1 overflow-y-auto pb-3">
-          {projects.length > 0 && (
+        <button
+          className={nav}
+          onClick={() => {
+            p.onFiles();
+            if (innerWidth <= 820) p.onCollapse();
+          }}
+        >
+          <Files size={17} />
+          Dosyalar
+        </button>
+        <div className="mt-7 min-h-0 flex-1 overflow-y-auto pb-3">
+          {
             <>
-              <button onClick={() => setProjOpen((o) => !o)} className="flex w-full items-center gap-1 px-3 pb-1 text-[12px] font-medium text-muted hover:text-fg">
-                Projeler <ChevronDown size={13} className={cn("transition-transform", !projOpen && "-rotate-90")} />
-              </button>
+              <div className="flex items-center mb-1">
+                <button
+                  onClick={() => setProjOpen((o) => !o)}
+                  className="flex w-full items-center gap-1 px-3 pb-1 text-[12.5px] font-medium text-muted hover:text-fg"
+                >
+                  Projeler <ChevronDown size={13} className={cn("transition-transform", !projOpen && "-rotate-90")} />
+                </button>
+                <button onClick={p.onFolder} title="Klasör seç" className="px-3 pb-1 text-muted hover:text-fg">
+                  <Plus size={16} />
+                </button>
+              </div>
               {projOpen && (
-                <div className="mb-4">
+                <div className="mb-6">
                   {projects.map((pr) => (
                     <button
                       key={pr.cwd}
                       onClick={() => p.onFilterProject(p.projectFilter === pr.cwd ? null : pr.cwd)}
                       title={pr.cwd}
-                      className={cn("flex h-8 w-full items-center gap-2.5 rounded-lg px-3 text-left text-[13.5px] transition-colors hover:bg-hover", p.projectFilter === pr.cwd && "bg-hover")}
+                      className={cn(
+                        "flex h-9 w-full items-center gap-3 rounded-lg px-3 text-left text-[13.5px] transition-colors hover:bg-hover",
+                        p.projectFilter === pr.cwd && "bg-hover",
+                      )}
                     >
-                      <Folder size={15} className="shrink-0 text-muted" />
+                      <Folder size={16} className="shrink-0 text-muted" />
                       <span className="min-w-0 flex-1 truncate">{baseName(pr.cwd)}</span>
-                      <span className="text-[11.5px] text-muted">{pr.n}</span>
                     </button>
                   ))}
                 </div>
               )}
             </>
-          )}
+          }
 
-          <button onClick={() => setRecentsOpen((o) => !o)} className="flex w-full items-center gap-1 px-3 pb-1 text-[12px] font-medium text-muted hover:text-fg">
+          <button
+            onClick={() => setRecentsOpen((o) => !o)}
+            className="flex w-full items-center gap-1 px-3 pb-1 text-[12.5px] font-medium text-muted hover:text-fg"
+          >
             Son sohbetler <ChevronDown size={13} className={cn("transition-transform", !recentsOpen && "-rotate-90")} />
           </button>
           {recentsOpen &&
@@ -192,7 +267,6 @@ export function Sidebar(p: Props) {
             ) : (
               groups.map((g) => (
                 <div key={g.label} className="mb-2">
-                  <div className="px-3 pb-0.5 pt-1.5 text-[11px] text-muted/80">{g.label}</div>
                   {g.items.map((s) => (
                     <Row
                       key={s.id}
@@ -210,13 +284,20 @@ export function Sidebar(p: Props) {
         </div>
       </div>
 
-      <div className="flex w-[290px] items-center gap-2.5 border-t border-line px-3.5 py-3">
-        <div className="grid h-7 w-7 place-items-center rounded-full bg-ink text-[12px] font-semibold text-ink-fg">{(p.userName || "S").charAt(0).toUpperCase()}</div>
+      <div className="flex w-[260px] items-center gap-3 border-t border-line px-5 py-4">
+        <div className="grid h-9 w-9 place-items-center rounded-full bg-ink text-[12px] font-semibold text-ink-fg">
+          {(p.userName || "M").charAt(0).toUpperCase()}
+        </div>
         <div className="min-w-0 flex-1 leading-tight">
           <div className="truncate text-[13.5px]">{p.userName || "Misafir"}</div>
           <div className="truncate text-[11.5px] text-muted">{p.providerLabel}</div>
         </div>
-        <button onClick={p.onSettings} aria-label="Ayarlar" title="Ayarlar (Ctrl+,)" className="grid h-8 w-8 place-items-center rounded-lg text-muted transition-colors hover:bg-hover hover:text-fg">
+        <button
+          onClick={p.onSettings}
+          aria-label="Ayarlar"
+          title="Ayarlar (Ctrl+,)"
+          className="grid h-8 w-8 place-items-center rounded-lg text-muted transition-colors hover:bg-hover hover:text-fg"
+        >
           <SettingsIcon size={17} />
         </button>
       </div>
